@@ -864,6 +864,7 @@ async function chatbotApiRequest(client, message) {
           referencedContent += `\n${embedText}`;
         }
 
+        let images = [];
         if (
           referenced.attachments.first() &&
           ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -871,23 +872,13 @@ async function chatbotApiRequest(client, message) {
           )
         ) {
           const base64 = await toBase64FromUrl(referenced.attachments.first().url);
-          referencedContent = [
-            {
-              type: 'text',
-              text: `${contentPrefix} ${referenced.content}`,
-            },
-            {
-              type: 'image_url',
-              image_url: {
-                url: base64,
-              },
-            },
-          ];
+          images.push(base64);
         }
 
         context.unshift({
           role: referenced.author.bot ? 'assistant' : 'user',
           content: referencedContent,
+          images,
         });
 
         if (referenced.reference) {
@@ -904,18 +895,30 @@ async function chatbotApiRequest(client, message) {
       }
 
       // Add the immediate reply message as well (the one that triggered this)
+      let images = [];
+      if (
+        message.attachments.first() &&
+        ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
+          message.attachments.first()?.contentType,
+        )
+      ) {
+        const base64 = await toBase64FromUrl(message.attachments.first().url);
+        images.push(base64);
+      }
+
+      const contentPrefix = message.author.bot
+        ? ''
+        : `${message.author.username} (${message.member?.displayName || message.author.username}):`;
       context.push({
         role: 'user',
-        content: `${
-          message.author.bot
-            ? ''
-            : `${message.author.username} (${message.member?.displayName || message.author.username}):`
-        } ${message.content}`,
+        content: `${contentPrefix} ${message.content}`,
+        images,
       });
 
       body.messages.push(...context);
     } catch (err) {
       console.error('Failed to fetch reply chain:', err);
+
       const contentPrefix = message.author.bot
         ? ''
         : `${message.author.username} (${message.member?.displayName || message.author.username}):`;
@@ -925,6 +928,7 @@ async function chatbotApiRequest(client, message) {
         messageContent += `\n${embedText}`;
       }
 
+      let images = [];
       if (
         message.attachments.first() &&
         ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -932,23 +936,13 @@ async function chatbotApiRequest(client, message) {
         )
       ) {
         const base64 = await toBase64FromUrl(message.attachments.first().url);
-        messageContent = [
-          {
-            type: 'text',
-            text: `${contentPrefix} ${message.content}`,
-          },
-          {
-            type: 'image_url',
-            image_url: {
-              url: base64,
-            },
-          },
-        ];
+        images.push(base64);
       }
 
       body.messages.push({
         role: 'user',
-        content: messageContent,
+        content: `${contentPrefix} ${messageContent}`,
+        images,
       });
     }
   } else {
@@ -961,6 +955,7 @@ async function chatbotApiRequest(client, message) {
             ? ''
             : `${msg.author.username} (${msg.member?.displayName || msg.author.username}):`;
 
+          let images = [];
           if (
             msg.attachments.first() &&
             ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -968,19 +963,7 @@ async function chatbotApiRequest(client, message) {
             )
           ) {
             const base64 = await toBase64FromUrl(msg.attachments.first().url);
-            return {
-              role: msg.author.bot ? 'assistant' : 'user',
-              content: [
-                {
-                  type: 'text',
-                  text: `${contentPrefix} ${msg.content}`,
-                },
-                {
-                  type: 'image_url',
-                  image_url: { url: base64 },
-                },
-              ],
-            };
+            images.push(base64);
           }
 
           let messageContent = `${contentPrefix} ${msg.content}`;
@@ -991,7 +974,8 @@ async function chatbotApiRequest(client, message) {
 
           return {
             role: msg.author.bot ? 'assistant' : 'user',
-            content: messageContent,
+            content: `${contentPrefix} ${messageContent}`,
+            images,
           };
         }),
       );
@@ -1007,6 +991,7 @@ async function chatbotApiRequest(client, message) {
         : `${message.author.username} (${message.member?.displayName || message.author.username}):`;
       let messageContent = `${contentPrefix} ${message.content}`;
 
+      let images = [];
       if (
         message.attachments.first() &&
         ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -1014,23 +999,13 @@ async function chatbotApiRequest(client, message) {
         )
       ) {
         const base64 = await toBase64FromUrl(message.attachments.first().url);
-        messageContent = [
-          {
-            type: 'text',
-            text: `${contentPrefix} ${message.content}`,
-          },
-          {
-            type: 'image_url',
-            image_url: {
-              url: base64,
-            },
-          },
-        ];
+        images.push(base64);
       }
 
       body.messages.push({
-        role: 'user',
+        role: message.author.bot ? 'assistant' : 'user',
         content: messageContent,
+        images,
       });
     }
   }
@@ -1054,7 +1029,7 @@ async function chatbotApiRequest(client, message) {
 
           res.on('end', () => {
             const buffer = Buffer.concat(data);
-            const base64String = `data:${res.headers['content-type']};base64,${buffer.toString('base64')}`;
+            const base64String = buffer.toString('base64');
             resolve(base64String);
           });
 
