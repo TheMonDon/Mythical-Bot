@@ -841,7 +841,7 @@ const loadMysql = async () => {
         channel_id VARCHAR(30) NOT NULL,
         user_id VARCHAR(30) NOT NULL,
         PRIMARY KEY (server_id, channel_id, user_id),
-        FOREIGN KEY (server_id, channel_id) REFERENCES user_tickets(server_id, channel_id) ON DELETE CASCADE
+        FOREIGN KEY (server_id, channel_id) REFERENCES user_tickets (server_id, channel_id) ON DELETE CASCADE
       );
     `);
 
@@ -1409,8 +1409,13 @@ const chatbot = async function () {
     return;
   }
 
+  let headers = {};
+  if (client.config.ollamaApiKey) {
+    headers['Authorization'] = `Bearer ${client.config.ollamaApiKey}`;
+  }
+
   const { Ollama } = require('ollama');
-  client.ollama = new Ollama({ host: client.config.ollamaHost });
+  client.ollama = new Ollama({ host: client.config.ollamaHost, headers });
 };
 
 const start = async () => {
@@ -1427,6 +1432,13 @@ start().catch((error) => {
 });
 
 client.on('error', (e) => {
+  const isConnectionError = (err) => {
+    if (!err) return false;
+    const connectionErrorCodes = ['ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EHOSTUNREACH'];
+    return connectionErrorCodes.includes(err.code) || connectionErrorCodes.includes(err.errno);
+  };
+  if (isConnectionError(e)) return;
+
   console.error(e);
   client.logger.error(e);
 });

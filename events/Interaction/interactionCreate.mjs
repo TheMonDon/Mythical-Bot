@@ -705,11 +705,13 @@ export async function run(client, interaction) {
           }
 
           // Create transcript before deleting channel
+          let transcriptFailed = false;
+          let transcript = null;
           let transcriptURL;
           let transcriptAttachment = null;
 
           try {
-            const transcript = await discordTranscripts.createTranscript(interaction.channel, {
+            transcript = await discordTranscripts.createTranscript(interaction.channel, {
               returnType: 'string',
               poweredBy: false,
             });
@@ -726,6 +728,13 @@ export async function run(client, interaction) {
               err,
             );
             transcriptURL = null;
+            if (!transcriptAttachment && transcript !== null) {
+              transcriptAttachment = new AttachmentBuilder(Buffer.from(transcript, 'utf-8'), {
+                name: `transcript-${interaction.channel.id}.html`,
+              });
+            } else {
+              transcriptFailed = true;
+            }
           }
 
           let components = [];
@@ -738,6 +747,10 @@ export async function run(client, interaction) {
             components.push(new ActionRowBuilder().addComponents(linkButton));
           } else if (transcriptAttachment) {
             files.push(transcriptAttachment);
+          }
+
+          if (!transcriptURL && !transcriptAttachment) {
+            transcriptFailed = true;
           }
 
           // Send transcript and close info to ticket owner
@@ -755,6 +768,16 @@ export async function run(client, interaction) {
                 { name: 'Close Reason', value: closeReason, inline: false },
               ])
               .setTimestamp();
+
+            if (transcriptFailed) {
+              userEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to create the transcript for this ticket.',
+                  inline: false,
+                },
+              ]);
+            }
 
             await ticketOwner.send({ embeds: [userEmbed], components, files }).catch(() => {
               receivedMessage = false;
@@ -780,6 +803,16 @@ export async function run(client, interaction) {
                 {
                   name: 'Notice',
                   value: 'Failed to send message to ticket owner.',
+                  inline: false,
+                },
+              ]);
+            }
+
+            if (transcriptFailed) {
+              logEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to create the transcript for this ticket.',
                   inline: false,
                 },
               ]);
@@ -815,6 +848,7 @@ export async function run(client, interaction) {
           // Delete the channel
           return interaction.channel.delete('Ticket deleted by owner or support');
         } catch (err) {
+          console.error('Error in ticket deletion:', err);
           client.logger.error(err);
           return interaction.editReply('An error occurred while deleting the ticket.');
         }

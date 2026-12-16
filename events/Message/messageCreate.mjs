@@ -114,7 +114,9 @@ async function handleChatbot(client, message) {
   let processingMessage;
   try {
     if (!message.guild) return;
-    if (!client.config.chatbotServerIds.includes(message.guild.id)) return;
+    if (client.config.chatbotServerIds?.length > 0) {
+      if (!client.config.chatbotServerIds.includes(message.guild.id)) return;
+    }
     if (!client.config.ollamaHost) return;
     if (!client.config.ollamaModel) return;
     if (message.channel.id !== client.config.chatbotThreadId && !message.mentions.has(client.user)) return;
@@ -130,7 +132,7 @@ async function handleChatbot(client, message) {
     const [settingsRows] = await client.db.execute(
       /* sql */ `
         SELECT
-          *
+          chatbot
         FROM
           server_settings
         WHERE
@@ -147,11 +149,11 @@ async function handleChatbot(client, message) {
           INSERT INTO
             server_settings (server_id, chatbot)
           VALUES
-            (?, 1)
+            (?, 0)
         `,
         [message.guild.id],
       );
-      enabled = true;
+      enabled = false;
     }
 
     if (!enabled) {
@@ -170,7 +172,7 @@ async function handleChatbot(client, message) {
       `,
       [message.guild.id],
     );
-    const cooldown = cooldownRows[0]?.duration || 30;
+    const cooldown = cooldownRows[0]?.duration || 10;
 
     const [userCooldownRows] = await client.db.execute(
       /* sql */ `
@@ -203,12 +205,12 @@ async function handleChatbot(client, message) {
     // Send initial processing message
     try {
       processingMessage = await message.reply({
-        content: '⏳ Processing your input... (Running on K80 GPU - this may take a moment)',
+        content: '⏳ Processing your input... (Running on a P40 GPU - this may take a moment)',
         allowedMentions: { repliedUser: false },
       });
     } catch {
       processingMessage = await message.channel.send({
-        content: '⏳ Processing your input... (Running on K80 GPU - this may take a moment)',
+        content: '⏳ Processing your input... (Running on a P40 GPU - this may take a moment)',
         allowedMentions: { repliedUser: false },
       });
     }

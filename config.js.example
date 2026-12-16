@@ -24,7 +24,7 @@ const config = {
   // Leave blank to not send logs to a webhook.
   botLogsWebhookURL: '',
 
-  // botpanel.xyz configuration
+  // discordbotpanel.com configuration
   // This is completely optional.
   BotPanelID: '',
   BotPanelSecret: '',
@@ -54,6 +54,12 @@ const config = {
         id: 'main',
       },
     ],
+
+  // Chatbot API and settings
+  // Api Key is optional
+  ollamaHost: 'http://127.0.0.1:11434',
+  ollamaApiKey: 'YOUR_CLOUD_API_KEY_HERE',
+  ollamaModel: 'gemma4:26b',
 
   // Default per-server settings. These settings are entered in a database on first load, 
   // And are then completely ignored from this file. To modify default settings, use the `conf` command.
