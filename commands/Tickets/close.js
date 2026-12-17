@@ -1,5 +1,4 @@
 const Command = require('../../base/Command.js');
-const { stripIndents } = require('common-tags');
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 
 class CloseTicket extends Command {
