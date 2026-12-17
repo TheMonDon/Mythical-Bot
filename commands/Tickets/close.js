@@ -103,13 +103,20 @@ class CloseTicket extends Command {
         'Ticket closed - channel set to view-only',
       );
 
+      const timeInterval = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
       const closeEmbed = new EmbedBuilder()
         .setTitle('Ticket Closed')
         .setColor(msg.settings.embedColor)
-        .setDescription(
-          stripIndents`This ticket has been closed.
-        The channel will be automatically deleted in 24 hours.`,
-        )
+        .addFields([
+          { name: 'Reason', value: reason, inline: true },
+          { name: 'Closed By', value: msg.author.tag, inline: true },
+          {
+            name: 'Channel Deletion',
+            value: `This channel will be deleted <t:${Math.floor((Date.now() + timeInterval) / 1000)}:R>.`,
+            inline: true,
+          },
+          { name: 'Transcript', value: 'The transcript will be sent once the channel is deleted.', inline: true },
+        ])
         .setTimestamp();
 
       // Create action buttons for closed ticket

@@ -847,11 +847,11 @@ export async function run(client) {
 
           if (loggingChannel) {
             const logEmbed = new EmbedBuilder()
-              .setAuthor({ name: ticketOwner?.displayName, iconURL: ticketOwner?.displayAvatarURL() })
+              .setAuthor({ name: ticketOwner.displayName, iconURL: ticketOwner.displayAvatarURL() })
               .setTitle('Ticket Closed')
               .setColor(guildSettings.embedColor)
               .addFields([
-                { name: 'Author', value: `<@${ticketOwner?.id}> (${ticketOwner})`, inline: false },
+                { name: 'Author', value: `${ticketOwner} (${ticketOwner.id})`, inline: false },
                 { name: 'Channel', value: `${ticketChannel.name}: ${ticketChannel.id}`, inline: false },
                 { name: 'Close Reason', value: ticket.close_reason || 'No reason specified', inline: false },
               ])

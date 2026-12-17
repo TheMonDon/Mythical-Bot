@@ -1073,14 +1073,26 @@ export async function run(client, interaction) {
             'Ticket closed - channel set to view-only',
           );
 
+          const timeInterval = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
           const closeEmbed = new EmbedBuilder()
             .setTitle('Ticket Closed')
             .setColor(interaction.settings.embedColor)
-            .setDescription(
-              stripIndents`This ticket has been closed.
-              The channel will be automatically deleted in 24 hours.
-              Your transcript will be sent when the channel is deleted.`,
-            )
+            .addFields([
+              { name: 'Reason', value: reason, inline: true },
+              { name: 'Closed By', value: interaction.user.tag, inline: true },
+              {
+                name: 'Channel Deletion',
+                value: `This channel will be deleted <t:${Math.floor((Date.now() + timeInterval) / 1000)}:R>.`,
+                inline: true,
+              },
+              { name: 'Transcript', value: 'The transcript will be sent once the channel is deleted.', inline: true },
+            ])
+            .setTimestamp();
+
+          const userEmbed = new EmbedBuilder()
+            .setTitle('Ticket Successfully Closed')
+            .setColor(interaction.settings.embedColor)
+            .setDescription(`Your ticket has been closed for the following reason: ${reason}`)
             .setTimestamp();
 
           // Create action buttons for closed ticket
@@ -1099,7 +1111,7 @@ export async function run(client, interaction) {
           const buttonRow = new ActionRowBuilder().addComponents(reopenButton, deleteButton);
 
           await interaction.channel.send({ embeds: [closeEmbed], components: [buttonRow] });
-          return interaction.editReply('Ticket has been closed successfully!');
+          return interaction.editReply({ embeds: [userEmbed] });
         } catch (err) {
           client.logger.error(err);
           return interaction.editReply('An error occurred while closing the ticket.');
@@ -1219,11 +1231,18 @@ export async function run(client, interaction) {
 
           const reopenReason = interaction.fields.getTextInputValue('reopen_reason_input');
 
-          const reopenEmbed = new EmbedBuilder()
+          const userEmbed = new EmbedBuilder()
             .setTitle('Ticket Reopened')
-            .setColor(interaction.settings.embedColor)
-            .setDescription(reopenReason)
             .setAuthor({ name: interaction.user.username, iconURL: interaction.user.displayAvatarURL() })
+            .setColor(interaction.settings.embedColor)
+            .setDescription(`Your ticket has been reopened.`)
+            .setTimestamp();
+
+          const channelEmbed = new EmbedBuilder()
+            .setTitle('Ticket Reopened')
+            .setAuthor({ name: interaction.user.username, iconURL: interaction.user.displayAvatarURL() })
+            .setColor(interaction.settings.embedColor)
+            .addFields([{ name: 'Reason', value: reopenReason, inline: true }])
             .setTimestamp();
 
           // Find and edit the message with the reopen button (should be the most recent message with reopen_ticket customId)
@@ -1233,12 +1252,12 @@ export async function run(client, interaction) {
           );
 
           if (closeMessage) {
-            await interaction.editReply({ embeds: [reopenEmbed] });
-            return closeMessage.edit({ embeds: [reopenEmbed], components: [] });
+            await interaction.editReply({ embeds: [userEmbed] });
+            return closeMessage.edit({ embeds: [channelEmbed], components: [] });
           }
 
-          await interaction.channel.send({ embeds: [reopenEmbed] });
-          return interaction.editReply({ embeds: [reopenEmbed] });
+          await interaction.channel.send({ embeds: [channelEmbed] });
+          return interaction.editReply({ embeds: [userEmbed] });
         } catch (err) {
           console.error(err);
           return interaction.editReply('An error occurred while reopening the ticket.');
