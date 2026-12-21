@@ -125,7 +125,7 @@ export async function run(client, interaction) {
 
       if (slashCommand.conf.requireSupporter) {
         // Check if the server is a supporter server in the database
-        const [serverRows] = await context.client.db.execute(
+        const [serverRows] = await client.db.execute(
           /* sql */ `
             SELECT
               premium
@@ -134,11 +134,11 @@ export async function run(client, interaction) {
             WHERE
               server_id = ?
           `,
-          [context.guild ? context.guild.id : context.channel.guild.id],
+          [interaction.guild ? interaction.guild.id : interaction.channel.guild.id],
         );
 
         // Check if the user has a premium status in the database
-        const [userRows] = await context.client.db.execute(
+        const [userRows] = await client.db.execute(
           /* sql */ `
             SELECT
               premium
@@ -147,7 +147,7 @@ export async function run(client, interaction) {
             WHERE
               user_id = ?
           `,
-          [context.user ? context.user.id : context.author.id],
+          [interaction.user ? interaction.user.id : interaction.user.id],
         );
 
         // If neither the server nor the user has premium, return an error
@@ -288,15 +288,18 @@ export async function run(client, interaction) {
           .setMinLength(1)
           .setMaxLength(1024)
           .setCustomId('reasonInput')
-          .setLabel('Reason')
           .setStyle(TextInputStyle.Paragraph)
           .setRequired(true);
 
-        const ActionRow = new ActionRowBuilder().addComponents(reasonInput);
+        const reasonLabel = new LabelBuilder()
+          .setLabel('Reason')
+          .setDescription('Please provide a reason for the ticket.')
+          .setTextInputComponent(reasonInput);
+
         const modal = new ModalBuilder()
           .setCustomId('ticket_reason')
           .setTitle('Ticket Reason')
-          .addComponents(ActionRow);
+          .addLabelComponents(reasonLabel);
 
         await interaction.showModal(modal);
       }
@@ -329,7 +332,6 @@ export async function run(client, interaction) {
           .setLabel('Why are you closing this ticket?')
           .setTextInputComponent(
             new TextInputBuilder()
-              .setMinLength(1)
               .setMaxLength(1024)
               .setCustomId('reasonInput')
               .setStyle(TextInputStyle.Paragraph)
@@ -560,6 +562,297 @@ export async function run(client, interaction) {
           flags: MessageFlags.Ephemeral,
         });
       }
+
+      // Handle reopen ticket button
+      if (interaction.customId === 'reopen_ticket') {
+        try {
+          const [rows] = await client.db.execute(
+            /* sql */ `
+              SELECT
+                *
+              FROM
+                ticket_settings
+              WHERE
+                server_id = ?
+            `,
+            [interaction.guild.id],
+          );
+
+          if (rows.length === 0) {
+            return interaction.reply({
+              content:
+                'The ticket system has not been setup in this server. Please contact a server administrator to re-run the setup command.',
+              flags: MessageFlags.Ephemeral,
+            });
+          }
+
+          const [ownerRows] = await client.db.execute(
+            /* sql */
+            `
+              SELECT
+                user_id
+              FROM
+                user_tickets
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [interaction.guild.id, interaction.channel.id],
+          );
+
+          const owner = ownerRows[0]?.user_id;
+
+          if (!owner) {
+            return interaction.reply({
+              content: 'This ticket does not have an owner.',
+              flags: MessageFlags.Ephemeral,
+            });
+          }
+
+          if (interaction.user.id !== owner) {
+            return interaction.reply({
+              content: 'Only the ticket owner can reopen this ticket.',
+              flags: MessageFlags.Ephemeral,
+            });
+          }
+
+          const modal = new ModalBuilder().setCustomId('reopen_ticket_reason').setTitle('Reopen Ticket');
+
+          const reasonInput = new TextInputBuilder()
+            .setCustomId('reopen_reason_input')
+            .setMinLength(1)
+            .setMaxLength(1024)
+            .setStyle(TextInputStyle.Paragraph)
+            .setRequired(true);
+
+          const reasonlabel = new LabelBuilder()
+            .setLabel('What do you still need help with?')
+            .setDescription('Please provide a reason for reopening the ticket.')
+            .setTextInputComponent(reasonInput);
+
+          modal.addLabelComponents(reasonlabel);
+
+          return interaction.showModal(modal);
+        } catch (err) {
+          client.logger.error(err);
+          return interaction.reply({
+            content: 'An error occurred while reopening the ticket.',
+            flags: MessageFlags.Ephemeral,
+          });
+        }
+      }
+
+      // Handle delete ticket now button
+      if (interaction.customId === 'delete_ticket_now') {
+        try {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+          const [settingsRows] = await client.db.execute(
+            /* sql */ `
+              SELECT
+                role_id,
+                logging_id
+              FROM
+                ticket_settings
+              WHERE
+                server_id = ?
+            `,
+            [interaction.guild.id],
+          );
+
+          if (settingsRows.length === 0) {
+            return interaction.editReply({
+              content:
+                'The ticket system has not been setup in this server. Please contact a server administrator to re-run the setup command.',
+            });
+          }
+
+          const roleID = settingsRows[0].role_id;
+          const logID = settingsRows[0].logging_id;
+          const [ownerRows] = await client.db.execute(
+            /* sql */
+            `
+              SELECT
+                user_id,
+                close_reason
+              FROM
+                user_tickets
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [interaction.guild.id, interaction.channel.id],
+          );
+
+          const owner = ownerRows[0]?.user_id;
+          const closeReason = ownerRows[0]?.close_reason || 'No reason specified';
+
+          if (!owner) {
+            return interaction.editReply({
+              content: 'This ticket does not have an owner.',
+            });
+          }
+
+          // Check if user is owner or has support role
+          if (interaction.user.id !== owner && !interaction.member.roles.cache.has(roleID)) {
+            const embed = new EmbedBuilder()
+              .setColor(interaction.settings.embedErrorColor)
+              .setDescription(`Only the ticket owner or members of <@&${roleID}> can delete this ticket.`);
+
+            return interaction.editReply({
+              embeds: [embed],
+            });
+          }
+
+          // Create transcript before deleting channel
+          let transcriptFailed = false;
+          let transcript = null;
+          let transcriptURL;
+          let transcriptAttachment = null;
+
+          try {
+            transcript = await discordTranscripts.createTranscript(interaction.channel, {
+              returnType: 'string',
+              poweredBy: false,
+            });
+            if (client.botPanelClient?.connected) {
+              transcriptURL = await client.botPanelClient.uploadTranscript(interaction.guild.id, transcript);
+            } else {
+              transcriptAttachment = new AttachmentBuilder(Buffer.from(transcript, 'utf-8'), {
+                name: `transcript-${interaction.channel.id}.html`,
+              });
+            }
+          } catch (err) {
+            console.error(
+              `Failed to create transcript for ticket ${interaction.channel.id} in server ${interaction.guild.id}:`,
+              err,
+            );
+            transcriptURL = null;
+            if (!transcriptAttachment && transcript !== null) {
+              transcriptAttachment = new AttachmentBuilder(Buffer.from(transcript, 'utf-8'), {
+                name: `transcript-${interaction.channel.id}.html`,
+              });
+            } else {
+              transcriptFailed = true;
+            }
+          }
+
+          let components = [];
+          let files = [];
+          if (transcriptURL) {
+            const linkButton = new ButtonBuilder()
+              .setLabel('View Transcript')
+              .setStyle(ButtonStyle.Link)
+              .setURL(transcriptURL);
+            components.push(new ActionRowBuilder().addComponents(linkButton));
+          } else if (transcriptAttachment) {
+            files.push(transcriptAttachment);
+          }
+
+          if (!transcriptURL && !transcriptAttachment) {
+            transcriptFailed = true;
+          }
+
+          // Send transcript and close info to ticket owner
+          let receivedMessage = true;
+          const ticketOwner = await client.users.fetch(owner).catch(() => {
+            receivedMessage = false;
+          });
+          if (ticketOwner) {
+            const userEmbed = new EmbedBuilder()
+              .setTitle('Ticket Closed & Deleted')
+              .setColor(interaction.settings.embedColor)
+              .setDescription('Your ticket has been deleted.')
+              .addFields([
+                { name: 'Server', value: interaction.guild.name, inline: false },
+                { name: 'Close Reason', value: closeReason, inline: false },
+              ])
+              .setTimestamp();
+
+            if (transcriptFailed) {
+              userEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to create the transcript for this ticket.',
+                  inline: false,
+                },
+              ]);
+            }
+
+            await ticketOwner.send({ embeds: [userEmbed], components, files }).catch(() => {
+              receivedMessage = false;
+            });
+          }
+
+          // Send notification to log channel
+          const logChannel = interaction.guild.channels.cache.get(logID);
+          if (logChannel) {
+            const logEmbed = new EmbedBuilder()
+              .setAuthor({ name: ticketOwner?.displayName || owner, iconURL: ticketOwner?.displayAvatarURL() })
+              .setTitle('Ticket Deleted by Owner/Support')
+              .setColor(interaction.settings.embedColor)
+              .addFields([
+                { name: 'Author', value: `<@${owner}> (${owner})`, inline: false },
+                { name: 'Channel', value: `${interaction.channel.name}: ${interaction.channel.id}`, inline: false },
+                { name: 'Close Reason', value: closeReason, inline: false },
+              ])
+              .setTimestamp();
+
+            if (!receivedMessage) {
+              logEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to send message to ticket owner.',
+                  inline: false,
+                },
+              ]);
+            }
+
+            if (transcriptFailed) {
+              logEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to create the transcript for this ticket.',
+                  inline: false,
+                },
+              ]);
+            }
+
+            await logChannel.send({ embeds: [logEmbed], components, files }).catch((e) => console.error(e));
+          }
+
+          // Delete the ticket record from database
+          await client.db.execute(
+            /* sql */
+            `
+              DELETE FROM user_tickets
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [interaction.guild.id, interaction.channel.id],
+          );
+
+          // Delete ticket members
+          await client.db.execute(
+            /* sql*/
+            `
+              DELETE FROM ticket_members
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [interaction.guild.id, interaction.channel.id],
+          );
+
+          // Delete the channel
+          return interaction.channel.delete('Ticket deleted by owner or support');
+        } catch (err) {
+          console.error('Error in ticket deletion:', err);
+          client.logger.error(err);
+          return interaction.editReply('An error occurred while deleting the ticket.');
+        }
+      }
     }
 
     if (interaction.isModalSubmit()) {
@@ -661,7 +954,7 @@ export async function run(client, interaction) {
             { name: 'Channel', value: `${tixChan} \n(${tName}: ${tixChan.id})`, inline: false },
             { name: 'Reason', value: reason, inline: false },
           ])
-          .setColor('#E65DF4')
+          .setColor(interaction.settings.embedColor)
           .setTimestamp();
         const logChan = interaction.guild.channels.cache.get(logID);
         await logChan.send({ embeds: [logEmbed] }).catch(() => {});
@@ -671,7 +964,7 @@ export async function run(client, interaction) {
           .setTitle(`${member.displayName}'s Ticket`)
           .addFields([{ name: 'Reason', value: reason, inline: false }])
           .setDescription('Please wait patiently and our support team will be with you shortly.')
-          .setColor('#E65DF4')
+          .setColor(interaction.settings.embedColor)
           .setTimestamp();
 
         // Create the persistent close button
@@ -721,11 +1014,9 @@ export async function run(client, interaction) {
           });
         }
 
-        await interaction.deferReply();
-        const logID = rows[0].logging_id;
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const roleID = rows[0].role_id;
 
-        const tName = interaction.channel.name;
         const role = interaction.guild.roles.cache.get(roleID);
         const [ownerRows] = await client.db.execute(
           /* sql */
@@ -750,63 +1041,115 @@ export async function run(client, interaction) {
 
         const reason = interaction.fields.getTextInputValue('reasonInput') || 'No reason specified';
 
-        const em = new EmbedBuilder().setTitle('Ticket Closed').setColor('#E65DF4')
-          .setDescription(stripIndents`${interaction.user} has requested to close this ticket.
-          The ticket will close in 5 minutes if no further activity occurs.
-
-          Reason: ${reason}
-        `);
-        await interaction.editReply({ embeds: [em] });
-
-        const filter = (m) => m.content?.length > 0;
-
-        const collected = await interaction.channel
-          .awaitMessages({
-            filter,
-            max: 1,
-            time: 300000,
-            errors: ['time'],
-          })
-          .catch(() => null);
-
-        if (!collected) {
-          const attachment = await discordTranscripts.createTranscript(interaction.channel);
-          let received;
-
-          const userEmbed = new EmbedBuilder()
-            .setTitle('Ticket Closed')
-            .setColor('#E65DF4')
-            .addFields([
-              { name: 'Reason', value: reason, inline: false },
-              { name: 'Server', value: interaction.guild.name, inline: false },
-            ])
-            .setTimestamp();
-          const user = await client.users.fetch(owner);
-          await user.send({ embeds: [userEmbed], files: [attachment] }).catch(() => {
-            received = 'no';
-          });
-
-          const logEmbed = new EmbedBuilder()
-            .setAuthor({ name: user.displayName, iconURL: user.displayAvatarURL() })
-            .setTitle('Ticket Closed')
-            .addFields([
-              { name: 'Author', value: `<@${owner}> (${owner})`, inline: false },
-              { name: 'Channel', value: `${tName}: ${interaction.channel.id}`, inline: false },
-              { name: 'Reason', value: reason, inline: false },
-            ])
-            .setColor('#E65DF4')
-            .setTimestamp();
-          if (received === 'no') logEmbed.setFooter({ text: 'Could not message author' });
-
-          await interaction.guild.channels.cache
-            .get(logID)
-            .send({ embeds: [logEmbed], files: [attachment] })
-            .catch((e) => client.logger.error(e));
-
+        try {
+          // Set closed_at timestamp and close reason in database (transcript will be sent when deleted)
           await client.db.execute(
             /* sql */
             `
-              DELETE FROM user_tickets
+              UPDATE user_tickets
+              SET
+                closed_at = NOW(),
+                close_reason = ?
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [reason, interaction.guild.id, interaction.channel.id],
+          );
+
+          // Make channel view-only
+          await interaction.channel.permissionOverwrites.set(
+            [
+              {
+                id: interaction.guild.roles.everyone.id,
+                deny: ['SendMessages', 'AddReactions', 'CreatePublicThreads', 'CreatePrivateThreads'],
+              },
+              {
+                id: owner,
+                allow: ['ViewChannel', 'ReadMessageHistory'],
+                deny: ['SendMessages', 'AddReactions', 'CreatePublicThreads', 'CreatePrivateThreads'],
+              },
+            ],
+            'Ticket closed - channel set to view-only',
+          );
+
+          const timeInterval = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
+          const closeEmbed = new EmbedBuilder()
+            .setTitle('Ticket Closed')
+            .setColor(interaction.settings.embedColor)
+            .addFields([
+              { name: 'Reason', value: reason, inline: true },
+              { name: 'Closed By', value: interaction.user.tag, inline: true },
+              {
+                name: 'Channel Deletion',
+                value: `This channel will be deleted <t:${Math.floor((Date.now() + timeInterval) / 1000)}:R>.`,
+                inline: true,
+              },
+              { name: 'Transcript', value: 'The transcript will be sent once the channel is deleted.', inline: true },
+            ])
+            .setTimestamp();
+
+          const userEmbed = new EmbedBuilder()
+            .setTitle('Ticket Successfully Closed')
+            .setColor(interaction.settings.embedColor)
+            .setDescription(`Your ticket has been closed for the following reason: ${reason}`)
+            .setTimestamp();
+
+          // Create action buttons for closed ticket
+          const reopenButton = new ButtonBuilder()
+            .setCustomId('reopen_ticket')
+            .setLabel('Still Need Help?')
+            .setEmoji('🔄')
+            .setStyle(ButtonStyle.Primary);
+
+          const deleteButton = new ButtonBuilder()
+            .setCustomId('delete_ticket_now')
+            .setLabel('Delete Now')
+            .setEmoji('🗑️')
+            .setStyle(ButtonStyle.Danger);
+
+          const buttonRow = new ActionRowBuilder().addComponents(reopenButton, deleteButton);
+
+          await interaction.channel.send({ embeds: [closeEmbed], components: [buttonRow] });
+          return interaction.editReply({ embeds: [userEmbed] });
+        } catch (err) {
+          client.logger.error(err);
+          return interaction.editReply('An error occurred while closing the ticket.');
+        }
+      }
+
+      // Handle modal submit for reopening ticket with reason
+      if (interaction.customId === 'reopen_ticket_reason') {
+        try {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+          const [rows] = await client.db.execute(
+            /* sql */ `
+              SELECT
+                *
+              FROM
+                ticket_settings
+              WHERE
+                server_id = ?
+            `,
+            [interaction.guild.id],
+          );
+
+          if (rows.length === 0) {
+            return interaction.editReply({
+              content:
+                'The ticket system has not been setup in this server. Please contact a server administrator to re-run the setup command.',
+            });
+          }
+
+          const roleID = rows[0].role_id;
+          const [ownerRows] = await client.db.execute(
+            /* sql */
+            `
+              SELECT
+                user_id
+              FROM
+                user_tickets
               WHERE
                 server_id = ?
                 AND channel_id = ?
@@ -814,22 +1157,111 @@ export async function run(client, interaction) {
             [interaction.guild.id, interaction.channel.id],
           );
 
-          return interaction.channel.delete();
+          const owner = ownerRows[0]?.user_id;
+
+          if (!owner) {
+            return interaction.editReply({
+              content: 'This ticket does not have an owner.',
+            });
+          }
+
+          if (interaction.user.id !== owner) {
+            return interaction.editReply({
+              content: 'Only the ticket owner can reopen this ticket.',
+            });
+          }
+
+          // Clear the closed_at timestamp to mark it as reopened
+          await client.db.execute(
+            /* sql */
+            `
+              UPDATE user_tickets
+              SET
+                closed_at = NULL
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [interaction.guild.id, interaction.channel.id],
+          );
+
+          // Get all members who were added to the ticket
+          const [ticketMembers] = await client.db.execute(
+            /* sql */
+            `
+              SELECT
+                user_id
+              FROM
+                ticket_members
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [interaction.guild.id, interaction.channel.id],
+          );
+
+          const perms = [
+            {
+              id: interaction.guild.roles.everyone.id,
+              deny: ['ViewChannel'],
+            },
+            {
+              id: owner,
+              allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'],
+            },
+            {
+              id: interaction.client.user.id,
+              allow: ['ViewChannel', 'SendMessages', 'ManageMessages'],
+            },
+            {
+              id: roleID,
+              allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'],
+            },
+          ];
+
+          // Add permissions for all added members
+          for (const member of ticketMembers) {
+            perms.push({
+              id: member.user_id,
+              allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'],
+            });
+          }
+
+          await interaction.channel.permissionOverwrites.set(perms, 'Ticket reopened');
+
+          const reopenReason = interaction.fields.getTextInputValue('reopen_reason_input');
+
+          const userEmbed = new EmbedBuilder()
+            .setTitle('Ticket Reopened')
+            .setAuthor({ name: interaction.user.username, iconURL: interaction.user.displayAvatarURL() })
+            .setColor(interaction.settings.embedColor)
+            .setDescription(`Your ticket has been reopened.`)
+            .setTimestamp();
+
+          const channelEmbed = new EmbedBuilder()
+            .setTitle('Ticket Reopened')
+            .setAuthor({ name: interaction.user.username, iconURL: interaction.user.displayAvatarURL() })
+            .setColor(interaction.settings.embedColor)
+            .addFields([{ name: 'Reason', value: reopenReason, inline: true }])
+            .setTimestamp();
+
+          // Find and edit the message with the reopen button (should be the most recent message with reopen_ticket customId)
+          const messages = await interaction.channel.messages.fetch({ limit: 10 });
+          const closeMessage = messages.find((msg) =>
+            msg.components.some((row) => row.components.some((component) => component.customId === 'reopen_ticket')),
+          );
+
+          if (closeMessage) {
+            await interaction.editReply({ embeds: [userEmbed] });
+            return closeMessage.edit({ embeds: [channelEmbed], components: [] });
+          }
+
+          await interaction.channel.send({ embeds: [channelEmbed] });
+          return interaction.editReply({ embeds: [userEmbed] });
+        } catch (err) {
+          console.error(err);
+          return interaction.editReply('An error occurred while reopening the ticket.');
         }
-
-        const response = collected.first().content;
-        const embed = new EmbedBuilder()
-          .setTitle('Ticket Re-Opened')
-          .setDescription(
-            stripIndents`
-              Closing of the ticket has been cancelled with the following reason:
-      
-              ${response}`,
-          )
-          .setColor('#E65DF4')
-          .setTimestamp();
-
-        return interaction.channel.send({ embeds: [embed] });
       }
 
       // Handle modal submit for honeypot
@@ -966,16 +1398,16 @@ export async function run(client, interaction) {
             if (honeypotChannelObj) {
               try {
                 const textDisplay = new TextDisplayBuilder().setContent(`
-## Welcome to the honeypot channel! 
-- Any user that sends a message in this channel will be **automatically ${newAction === 'softban' ? 'softbanned**' + ' (banned and instantly unbanned to delete last 1hr messages)' : 'banned**' + ' (banned to delete last 1hr of messages)'} 
-- You can customize this and more with the /honeypot command
-- **Tips for maximum effectiveness:**
-  - Rename this channel to something unique (e.g., \`${newName}\`) so bots can’t easily guess and blacklist it
-  - Keep it near the top of your channel list - bots often target the first few channels
-  - Make sure the bots' highest role is set above any self-assignable roles, so it can act on all users
+          ## Welcome to the honeypot channel! 
+          - Any user that sends a message in this channel will be **automatically ${newAction === 'softban' ? 'softbanned**' + ' (banned and instantly unbanned to delete last 1hr messages)' : 'banned**' + ' (banned to delete last 1hr of messages)'} 
+          - You can customize this and more with the /honeypot command
+          - **Tips for maximum effectiveness:**
+            - Rename this channel to something unique (e.g., \`${newName}\`) so bots can’t easily guess and blacklist it
+            - Keep it near the top of your channel list - bots often target the first few channels
+            - Make sure the bots' highest role is set above any self-assignable roles, so it can act on all users
 
--# This message will self destruct <t:${Math.floor((Date.now() + 5 * 60 * 1000) / 1000)}:R>
-`);
+          -# This message will self destruct <t:${Math.floor((Date.now() + 5 * 60 * 1000) / 1000)}:R>
+          `);
 
                 const message = await honeypotChannelObj.send({
                   flags: MessageFlags.IsComponentsV2,
@@ -1003,8 +1435,6 @@ export async function run(client, interaction) {
             }
 
             try {
-              const guildSettings = await client.settings.get(interaction.guild.id);
-
               let buttonLabel;
 
               if (newAction === 'softban') {
@@ -1054,16 +1484,16 @@ export async function run(client, interaction) {
               );
 
               const textDisplay = new TextDisplayBuilder().setContent(`
-## Welcome to the honeypot channel! 
-- Any user that sends a message in this channel will be **automatically ${newAction === 'softban' ? 'softbanned**' + ' (banned and instantly unbanned to delete last 1hr messages)' : 'banned**' + ' (banned to delete last 1hr of messages)'} 
-- You can customize this and more with the /honeypot command
-- **Tips for maximum effectiveness:**
-  - Rename this channel to something unique (e.g., \`${newName}\`) so bots can’t easily guess and blacklist it
-  - Keep it near the top of your channel list - bots often target the first few channels
-  - Make sure the bots' highest role is set above any self-assignable roles, so it can act on all users
+          ## Welcome to the honeypot channel! 
+          - Any user that sends a message in this channel will be **automatically ${newAction === 'softban' ? 'softbanned**' + ' (banned and instantly unbanned to delete last 1hr messages)' : 'banned**' + ' (banned to delete last 1hr of messages)'} 
+          - You can customize this and more with the /honeypot command
+          - **Tips for maximum effectiveness:**
+            - Rename this channel to something unique (e.g., \`${newName}\`) so bots can’t easily guess and blacklist it
+            - Keep it near the top of your channel list - bots often target the first few channels
+            - Make sure the bots' highest role is set above any self-assignable roles, so it can act on all users
 
--# This message will self destruct <t:${Math.floor((Date.now() + 5 * 60 * 1000) / 1000)}:R>
-`);
+          -# This message will self destruct <t:${Math.floor((Date.now() + 5 * 60 * 1000) / 1000)}:R>
+          `);
 
               const message = await honeypotChannelObj.send({
                 flags: MessageFlags.IsComponentsV2,
@@ -1091,10 +1521,10 @@ export async function run(client, interaction) {
 
           return interaction.editReply({
             content: stripIndents`Honeypot settings created.
--# - Channel: ${newChannelId ? `<#${newChannelId}>` : 'No channel set'}
--# - Log Channel: ${newLogChannelId ? `<#${newLogChannelId}>` : 'No log channel set'}
--# - Action: \`${newAction}\`
--# - Options: \`${newOptions.length > 0 ? newOptions.join(', ') : 'None'}\``,
+          -# - Channel: ${newChannelId ? `<#${newChannelId}>` : 'No channel set'}
+          -# - Log Channel: ${newLogChannelId ? `<#${newLogChannelId}>` : 'No log channel set'}
+          -# - Action: \`${newAction}\`
+          -# - Options: \`${newOptions.length > 0 ? newOptions.join(', ') : 'None'}\``,
           });
         }
 
@@ -1169,7 +1599,6 @@ export async function run(client, interaction) {
               [interaction.guild.id],
             );
             const triggerCount = updatedRows[0]?.trigger_count ?? 0;
-            const guildSettings = await client.settings.get(interaction.guild.id);
 
             const buttonLabel = newAction === 'ban' ? `Bans: ${triggerCount}` : `Kicks: ${triggerCount}`;
             const actionText = newAction === 'ban' ? '**ban**' : '**softban**';
@@ -1260,14 +1689,14 @@ export async function run(client, interaction) {
 
         return interaction.editReply({
           content: stripIndents`Honeypot settings updated.
--# - Channel: ${newChannelId ? `<#${newChannelId}>` : 'No channel set'}
--# - Log Channel: ${newLogChannelId ? `<#${newLogChannelId}>` : 'No log channel set'}
--# - Action: \`${newAction}\`
--# - Options: \`${newOptions.length > 0 ? newOptions.join(', ') : 'None'}\``,
+          -# - Channel: ${newChannelId ? `<#${newChannelId}>` : 'No channel set'}
+          -# - Log Channel: ${newLogChannelId ? `<#${newLogChannelId}>` : 'No log channel set'}
+          -# - Action: \`${newAction}\`
+          -# - Options: \`${newOptions.length > 0 ? newOptions.join(', ') : 'None'}\``,
         });
       }
     }
   } catch (error) {
-    console.error('Failed to update honeypot settings:', error);
+    console.error('Failure inside interactionCreate handler:', error);
   }
 }

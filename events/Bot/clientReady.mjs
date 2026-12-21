@@ -1,11 +1,12 @@
 import pkg from '../../config.js';
-import { EmbedBuilder, ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { EmbedBuilder, ChannelType, ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import express from 'express';
 import cors from 'cors';
 import { scheduleJob } from 'node-schedule';
 import { Client } from 'botpanel.js';
 import giveawayUtil from '../../util/GiveawayUtil.js';
 import randomChannelNames from '../../resources/random-channel-names.json' with { type: 'json' };
+import * as discordTranscripts from 'discord-html-transcripts-v2';
 const { BotPanelID, BotPanelSecret, Port, economySettings, ticketSettings, panelSectionAliases } = pkg;
 const { mergeWinnerHistory, selectGiveawayWinners } = giveawayUtil;
 
@@ -35,193 +36,202 @@ export async function run(client) {
   }
 
   if (BotPanelID?.length > 0 && BotPanelSecret?.length > 0) {
-    const BotPanelClient = new Client({ id: BotPanelID, secret: BotPanelSecret });
-
-    BotPanelClient.on('GUILD_INTERACTION', async (interaction) => {
-      const isBotInGuild = client.guilds.cache.has(interaction.guildId);
-      let guildData = {};
-      const textChannels = [];
-      const voiceChannels = [];
-      const categories = [];
-      let roles = [];
-
-      if (isBotInGuild) {
-        const possibleChannels = ['textChannels', 'voiceChannels', 'categories'];
-        const channelTypes = {
-          [ChannelType.GuildText]: textChannels,
-          [ChannelType.GuildVoice]: voiceChannels,
-          [ChannelType.GuildCategory]: categories,
-        };
-
-        const [economyRows] = await client.db.execute(
-          /* sql */ `
-            SELECT
-              *
-            FROM
-              economy_settings
-            WHERE
-              server_id = ?
-          `,
-          [interaction.guildId],
-        );
-        const economySettingsData = economyRows[0] || {};
-
-        const [ticketRows] = await client.db.execute(
-          /* sql */ `
-            SELECT
-              *
-            FROM
-              ticket_settings
-            WHERE
-              server_id = ?
-          `,
-          [interaction.guildId],
-        );
-        const ticketSettingsData = ticketRows[0] || {};
-
-        guildData = {
-          ...client.getSettings(interaction.guildId),
-          ...Object.fromEntries(
-            Object.entries(economySettings).map(([name, definition]) => [
-              name,
-              economySettingsData[name] ?? definition.default,
-            ]),
-          ),
-          ...Object.fromEntries(
-            Object.entries(ticketSettings).map(([name, definition]) => [
-              name,
-              ticketSettingsData[name] ?? definition.default,
-            ]),
-          ),
-        };
-
-        interaction.requestedElements.some((i) => possibleChannels.includes(i))
-          ? client.channels.cache
-              .filter((c) => c.guild.id === interaction.guildId)
-              .forEach(({ id, name, position, type }) => {
-                const data = { id, name, position };
-                const channelType = channelTypes[type];
-                if (channelType) channelType.push(data);
-              })
-          : [];
-
-        roles = interaction.requestedElements.includes('roles')
-          ? client.guilds.cache.get(interaction.guildId).roles.cache.map(({ id, name, position, managed }) => {
-              return { id, name, position, managed };
-            })
-          : [];
-      }
-
-      interaction.send({
-        inGuild: isBotInGuild,
-        data: guildData || {},
-        textChannels,
-        voiceChannels,
-        categories,
-        roles,
+    try {
+      const BotPanelClient = new Client({
+        id: BotPanelID,
+        secret: BotPanelSecret,
+        wss: pkg.BotPanelWSS || undefined,
       });
-    });
 
-    BotPanelClient.on('MODIFY_GUILD_DATA', async (interaction) => {
-      const {
-        guildId,
-        input: { section, name, value },
-      } = interaction;
-      const rawValue = Array.isArray(value) ? value.join(',') : value;
+      BotPanelClient.on('GUILD_INTERACTION', async (interaction) => {
+        const isBotInGuild = client.guilds.cache.has(interaction.guildId);
+        let guildData = {};
+        const textChannels = [];
+        const voiceChannels = [];
+        const categories = [];
+        let roles = [];
 
-      if (rawValue === undefined || rawValue === null || String(rawValue).trim().length < 1)
-        return interaction.acknowledge({
-          success: false,
-          message: 'Please provide a value.',
+        if (isBotInGuild) {
+          const possibleChannels = ['textChannels', 'voiceChannels', 'categories'];
+          const channelTypes = {
+            [ChannelType.GuildText]: textChannels,
+            [ChannelType.GuildVoice]: voiceChannels,
+            [ChannelType.GuildCategory]: categories,
+          };
+
+          const [economyRows] = await client.db.execute(
+            /* sql */ `
+              SELECT
+                *
+              FROM
+                economy_settings
+              WHERE
+                server_id = ?
+            `,
+            [interaction.guildId],
+          );
+          const economySettingsData = economyRows[0] || {};
+
+          const [ticketRows] = await client.db.execute(
+            /* sql */ `
+              SELECT
+                *
+              FROM
+                ticket_settings
+              WHERE
+                server_id = ?
+            `,
+            [interaction.guildId],
+          );
+          const ticketSettingsData = ticketRows[0] || {};
+
+          guildData = {
+            ...client.getSettings(interaction.guildId),
+            ...Object.fromEntries(
+              Object.entries(economySettings).map(([name, definition]) => [
+                name,
+                economySettingsData[name] ?? definition.default,
+              ]),
+            ),
+            ...Object.fromEntries(
+              Object.entries(ticketSettings).map(([name, definition]) => [
+                name,
+                ticketSettingsData[name] ?? definition.default,
+              ]),
+            ),
+          };
+
+          interaction.requestedElements.some((i) => possibleChannels.includes(i))
+            ? client.channels.cache
+                .filter((c) => c.guild.id === interaction.guildId)
+                .forEach(({ id, name, position, type }) => {
+                  const data = { id, name, position };
+                  const channelType = channelTypes[type];
+                  if (channelType) channelType.push(data);
+                })
+            : [];
+
+          roles = interaction.requestedElements.includes('roles')
+            ? client.guilds.cache.get(interaction.guildId).roles.cache.map(({ id, name, position, managed }) => {
+                return { id, name, position, managed };
+              })
+            : [];
+        }
+
+        interaction.send({
+          inGuild: isBotInGuild,
+          data: guildData || {},
+          textChannels,
+          voiceChannels,
+          categories,
+          roles,
         });
+      });
 
-      const sectionKey = normalizePanelSection(section);
+      BotPanelClient.on('MODIFY_GUILD_DATA', async (interaction) => {
+        const {
+          guildId,
+          input: { section, name, value },
+        } = interaction;
+        const rawValue = Array.isArray(value) ? value.join(',') : value;
 
-      if (sectionKey === 'default') {
-        const defaults = client.settings.get('default') || {};
-        if (!Object.hasOwn(defaults, name)) {
-          return interaction.acknowledge({ success: false, message: 'Invalid setting name.' });
-        }
+        if (rawValue === undefined || rawValue === null || String(rawValue).trim().length < 1)
+          return interaction.acknowledge({
+            success: false,
+            message: 'Please provide a value.',
+          });
 
-        await client.setGuildSetting(guildId, name, String(rawValue));
-      } else if (sectionKey === 'economy') {
-        const definition = economySettings[name];
-        if (!Object.hasOwn(economySettings, name)) {
-          return interaction.acknowledge({ success: false, message: 'Invalid economy setting name.' });
-        }
+        const sectionKey = normalizePanelSection(section);
 
-        let newValue;
-        if (definition.type === 'number') {
-          newValue = Number(rawValue);
-          if (!Number.isInteger(newValue) || newValue < definition.min || newValue > definition.max) {
-            return interaction.acknowledge({
-              success: false,
-              message: `Enter a whole number between ${definition.min} and ${definition.max}.`,
-            });
+        if (sectionKey === 'default') {
+          const defaults = client.settings.get('default') || {};
+          if (!Object.hasOwn(defaults, name)) {
+            return interaction.acknowledge({ success: false, message: 'Invalid setting name.' });
           }
-        } else {
-          newValue = String(rawValue).trim();
-          if (newValue.length > definition.maxLength) {
-            return interaction.acknowledge({
-              success: false,
-              message: `Value must be ${definition.maxLength} characters or fewer.`,
-            });
-          }
-        }
 
-        await client.db.execute(
-          /* sql */ `
+          await client.setGuildSetting(guildId, name, String(rawValue));
+        } else if (sectionKey === 'economy') {
+          const definition = economySettings[name];
+          if (!Object.hasOwn(economySettings, name)) {
+            return interaction.acknowledge({ success: false, message: 'Invalid economy setting name.' });
+          }
+
+          let newValue;
+          if (definition.type === 'number') {
+            newValue = Number(rawValue);
+            if (!Number.isInteger(newValue) || newValue < definition.min || newValue > definition.max) {
+              return interaction.acknowledge({
+                success: false,
+                message: `Enter a whole number between ${definition.min} and ${definition.max}.`,
+              });
+            }
+          } else {
+            newValue = String(rawValue).trim();
+            if (newValue.length > definition.maxLength) {
+              return interaction.acknowledge({
+                success: false,
+                message: `Value must be ${definition.maxLength} characters or fewer.`,
+              });
+            }
+          }
+
+          await client.db.execute(
+            /* sql */ `
             INSERT INTO economy_settings (server_id, \`${name}\`)
             VALUES (?, ?)
             ON DUPLICATE KEY UPDATE \`${name}\` = VALUES(\`${name}\`)
           `,
-          [guildId, newValue],
-        );
-      } else if (sectionKey === 'tickets') {
-        const definition = ticketSettings[name];
-        if (!Object.hasOwn(ticketSettings, name)) {
-          return interaction.acknowledge({ success: false, message: 'Invalid ticket setting name.' });
-        }
-
-        let newValue;
-        if (definition.type === 'number') {
-          newValue = Number(rawValue);
-          if (!Number.isInteger(newValue) || newValue < definition.min || newValue > definition.max) {
-            return interaction.acknowledge({
-              success: false,
-              message: `Enter a whole number between ${definition.min} and ${definition.max}.`,
-            });
+            [guildId, newValue],
+          );
+        } else if (sectionKey === 'tickets') {
+          const definition = ticketSettings[name];
+          if (!Object.hasOwn(ticketSettings, name)) {
+            return interaction.acknowledge({ success: false, message: 'Invalid ticket setting name.' });
           }
-        } else {
-          newValue = String(rawValue).trim();
-          if (newValue.length > definition.maxLength) {
-            return interaction.acknowledge({
-              success: false,
-              message: `Value must be ${definition.maxLength} characters or fewer.`,
-            });
-          }
-        }
 
-        await client.db.execute(
-          /* sql */ `
+          let newValue;
+          if (definition.type === 'number') {
+            newValue = Number(rawValue);
+            if (!Number.isInteger(newValue) || newValue < definition.min || newValue > definition.max) {
+              return interaction.acknowledge({
+                success: false,
+                message: `Enter a whole number between ${definition.min} and ${definition.max}.`,
+              });
+            }
+          } else {
+            newValue = String(rawValue).trim();
+            if (newValue.length > definition.maxLength) {
+              return interaction.acknowledge({
+                success: false,
+                message: `Value must be ${definition.maxLength} characters or fewer.`,
+              });
+            }
+          }
+
+          await client.db.execute(
+            /* sql */ `
             INSERT INTO ticket_settings (server_id, \`${name}\`)
             VALUES (?, ?)
             ON DUPLICATE KEY UPDATE \`${name}\` = VALUES(\`${name}\`)
           `,
-          [guildId, newValue],
-        );
-      } else {
-        return interaction.acknowledge({ success: false, message: 'Unknown settings section.' });
-      }
+            [guildId, newValue],
+          );
+        } else {
+          return interaction.acknowledge({ success: false, message: 'Unknown settings section.' });
+        }
 
-      await interaction.acknowledge({
-        success: true,
-        message: `Successfully set ${name} to ${Array.isArray(value) ? value.join(',') : value}`,
+        await interaction.acknowledge({
+          success: true,
+          message: `Successfully set ${name} to ${Array.isArray(value) ? value.join(',') : value}`,
+        });
       });
-    });
 
-    BotPanelClient.login();
-    console.log('✅ Successfully logged in to botpanel.xyz');
+      BotPanelClient.login();
+      client.botPanelClient = BotPanelClient;
+      console.log('✅ Successfully logged in to BotPanel');
+    } catch (error) {
+      console.error('Error logging in to BotPanel:', error);
+    }
   }
 
   // Web server
@@ -310,7 +320,7 @@ export async function run(client) {
 
       client.logger.log(`Bulk deleted MySQL data for ${serverIds.length} servers.`);
     } catch (error) {
-      client.logger.error('Error in DeleteServerData scheduler:', error);
+      console.error('Error in DeleteServerData scheduler:', error);
     }
   });
 
@@ -387,7 +397,8 @@ export async function run(client) {
                 components.push(
                   new ActionRowBuilder().addComponents(
                     new ButtonBuilder()
-                      .setLabel('Message Unavailable')
+                      .setCustomId('message_unavailable')
+                      .setLabel('Original Message Unavailable')
                       .setStyle(ButtonStyle.Secondary)
                       .setDisabled(true),
                   ),
@@ -396,7 +407,11 @@ export async function run(client) {
             } else {
               components.push(
                 new ActionRowBuilder().addComponents(
-                  new ButtonBuilder().setLabel('Channel Unavailable').setStyle(ButtonStyle.Secondary).setDisabled(true),
+                  new ButtonBuilder()
+                    .setCustomId('channel_unavailable')
+                    .setLabel('Original Channel Unavailable')
+                    .setStyle(ButtonStyle.Secondary)
+                    .setDisabled(true),
                 ),
               );
             }
@@ -662,6 +677,228 @@ export async function run(client) {
       }
     } catch (err) {
       console.error('Failure in Honeypot Channel Renamer:', err);
+    }
+  });
+
+  scheduleJob('CloseTicketCleanup', '* * * * *', async () => {
+    if (!client.db) return;
+
+    // Actual twenty four hours
+    const twentyFourHoursInMs = 86400000;
+
+    // One minute for testing purposes
+    // const twentyFourHoursInMs = 60 * 1000;
+    const cutoffTimestamp = Date.now() - twentyFourHoursInMs;
+
+    try {
+      const [closedTickets] = await client.db.execute(
+        /* sql */ `
+          SELECT
+            server_id,
+            channel_id,
+            user_id,
+            close_reason
+          FROM
+            user_tickets
+          WHERE
+            closed_at IS NOT NULL
+            AND closed_at <= FROM_UNIXTIME (?)
+        `,
+        [Math.floor(cutoffTimestamp / 1000)],
+      );
+
+      if (closedTickets.length === 0) return;
+
+      for (const ticket of closedTickets) {
+        try {
+          const guild = client.guilds.cache.get(ticket.server_id);
+          if (!guild) {
+            await client.db.execute(
+              /* sql */ `
+                DELETE FROM user_tickets
+                WHERE
+                  server_id = ?
+                  AND channel_id = ?
+              `,
+              [ticket.server_id, ticket.channel_id],
+            );
+            continue;
+          }
+
+          const ticketChannel = guild.channels.cache.get(ticket.channel_id);
+          if (!ticketChannel) {
+            await client.db.execute(
+              /* sql */ `
+                DELETE FROM user_tickets
+                WHERE
+                  server_id = ?
+                  AND channel_id = ?
+              `,
+              [ticket.server_id, ticket.channel_id],
+            );
+            continue;
+          }
+
+          const [settingsRows] = await client.db.execute(
+            /* sql */ `
+              SELECT
+                *
+              FROM
+                ticket_settings
+              WHERE
+                server_id = ?
+            `,
+            [ticket.server_id],
+          );
+
+          if (settingsRows.length === 0) {
+            await client.db.execute(
+              /* sql */ `
+                DELETE FROM user_tickets
+                WHERE
+                  server_id = ?
+                  AND channel_id = ?
+              `,
+              [ticket.server_id, ticket.channel_id],
+            );
+            continue;
+          }
+
+          const loggingID = settingsRows[0]?.logging_id;
+          const loggingChannel = guild.channels.cache.get(loggingID);
+
+          let transcriptURL;
+          let transcript = null;
+          let transcriptFailed = false;
+          let transcriptAttachment = null;
+
+          try {
+            transcript = await discordTranscripts.createTranscript(ticketChannel, {
+              returnType: 'string',
+              poweredBy: false,
+            });
+
+            if (client.botPanelClient?.connected) {
+              transcriptURL = await client.botPanelClient.uploadTranscript(ticket.server_id, transcript);
+            } else {
+              transcriptAttachment = new AttachmentBuilder(Buffer.from(transcript, 'utf-8'), {
+                name: `transcript-${ticket.channel_id}.html`,
+              });
+            }
+          } catch (err) {
+            console.error(`Something went wrong for ticket ${ticket.channel_id} in server ${ticket.server_id}:`, err);
+            transcriptURL = null;
+            if (!transcriptAttachment && transcript !== null) {
+              transcriptAttachment = new AttachmentBuilder(Buffer.from(transcript, 'utf-8'), {
+                name: `transcript-${ticket.channel_id}.html`,
+              });
+            } else {
+              transcriptFailed = true;
+            }
+          }
+
+          let received = true;
+          const ticketOwner = await client.users.fetch(ticket.user_id).catch(() => {
+            received = false;
+          });
+          const guildSettings = client.getSettings(ticket.server_id);
+
+          let components = [];
+          let files = [];
+          if (transcriptURL) {
+            const linkButton = new ButtonBuilder()
+              .setLabel('View Transcript')
+              .setStyle(ButtonStyle.Link)
+              .setURL(transcriptURL);
+            components.push(new ActionRowBuilder().addComponents(linkButton));
+          } else if (transcriptAttachment) {
+            files.push(transcriptAttachment);
+          }
+
+          if (!transcriptURL && !transcriptAttachment) {
+            transcriptFailed = true;
+          }
+
+          if (ticketOwner) {
+            const userEmbed = new EmbedBuilder()
+              .setTitle('Ticket Closed')
+              .setColor(guildSettings.embedColor)
+              .setDescription('Your ticket has been closed and the channel has been deleted.')
+              .addFields([
+                { name: 'Server', value: ticketChannel.guild.name, inline: false },
+                { name: 'Close Reason', value: ticket.close_reason || 'No reason specified', inline: false },
+              ])
+              .setTimestamp();
+
+            if (transcriptFailed) {
+              userEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to create the transcript for this ticket.',
+                  inline: false,
+                },
+              ]);
+            }
+
+            await ticketOwner.send({ embeds: [userEmbed], files, components }).catch(() => {
+              received = false;
+            });
+          }
+
+          if (loggingChannel) {
+            const logEmbed = new EmbedBuilder()
+              .setAuthor({ name: ticketOwner.displayName, iconURL: ticketOwner.displayAvatarURL() })
+              .setTitle('Ticket Closed')
+              .setColor(guildSettings.embedColor)
+              .addFields([
+                { name: 'Author', value: `${ticketOwner} (${ticketOwner.id})`, inline: false },
+                { name: 'Channel', value: `${ticketChannel.name}: ${ticketChannel.id}`, inline: false },
+                { name: 'Close Reason', value: ticket.close_reason || 'No reason specified', inline: false },
+              ])
+              .setTimestamp();
+
+            if (!received) {
+              logEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to send the transcript message to the ticket owner.',
+                  inline: false,
+                },
+              ]);
+            }
+
+            if (transcriptFailed) {
+              logEmbed.addFields([
+                {
+                  name: 'Notice',
+                  value: 'Failed to create the transcript for this ticket.',
+                  inline: false,
+                },
+              ]);
+            }
+
+            await loggingChannel.send({ embeds: [logEmbed], files, components }).catch(() => {});
+          }
+
+          await ticketChannel.delete('Ticket deleted by owner or support').catch(() => {});
+
+          await client.db.execute(
+            /* sql */ `
+              DELETE FROM user_tickets
+              WHERE
+                server_id = ?
+                AND channel_id = ?
+            `,
+            [ticket.server_id, ticket.channel_id],
+          );
+        } catch (err) {
+          console.error(`Error processing closed ticket ${ticket.channel_id} in server ${ticket.server_id}:`, err);
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    } catch (err) {
+      console.error('Failure in Close Ticket Cleanup job:', err);
     }
   });
 }

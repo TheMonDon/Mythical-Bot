@@ -18,10 +18,9 @@ const yes = [
 const no = ['no', 'n', 'nah', 'nope', 'fuck off', 'nada', 'cancel', 'stop', 'nuh uh', 'nu', 'fuck no', 'false'];
 
 const { getColor } = require('colorthief');
-const { Message, EmbedBuilder, MessageFlagsBitField } = require('discord.js');
+const { Message, EmbedBuilder } = require('discord.js');
 const { createCanvas, loadImage, registerFont } = require('canvas');
 const tinycolor = require('tinycolor2');
-const { Duration } = require('luxon');
 const https = require('https');
 const path = require('path');
 
@@ -778,89 +777,6 @@ async function generateNowPlayingCard({ player, song, requester }) {
 }
 
 async function chatbotApiRequest(client, message) {
-  if (!message.guild) return;
-  if (!client.config.chatbotServerIds.includes(message.guild.id)) return;
-  if (!client.config.chatbotApi) return;
-  if (message.channel.id !== client.config.chatbotThreadId && !message.mentions.has(client.user)) return;
-  if (message.flags.has(MessageFlagsBitField.Flags.SuppressNotifications)) return;
-
-  // Don't respond if a bot role is mentioned or if @here or @everyone is mentioned
-  const botRoles = message.guild.members.me.roles.cache;
-  const roleMentions = message.mentions.roles;
-  const botRoleMentioned = botRoles.some((role) => roleMentions.has(role.id));
-  if (botRoleMentioned) return;
-  if (message.content.includes('@​here') || message.content.includes('@​everyone')) return;
-
-  const [settingsRows] = await client.db.execute(
-    /* sql */ `
-      SELECT
-        *
-      FROM
-        server_settings
-      WHERE
-        server_id = ?
-    `,
-    [message.guild.id],
-  );
-  let enabled = settingsRows[0]?.chatbot === 1;
-
-  if (settingsRows.length === 0) {
-    // If no settings found, create default settings
-    await client.db.execute(
-      /* sql */ `
-        INSERT INTO
-          server_settings (server_id, chatbot)
-        VALUES
-          (?, 1)
-      `,
-      [message.guild.id],
-    );
-    enabled = true;
-  }
-
-  if (!enabled) {
-    return 'disabled';
-  }
-
-  const [cooldownRows] = await client.db.execute(
-    /* sql */ `
-      SELECT
-        duration
-      FROM
-        cooldown_settings
-      WHERE
-        server_id = ?
-        AND cooldown_name = 'chatbot'
-    `,
-    [message.guild.id],
-  );
-  const cooldown = cooldownRows[0]?.duration || 5;
-
-  const [userCooldownRows] = await client.db.execute(
-    /* sql */ `
-      SELECT
-        *
-      FROM
-        cooldowns
-      WHERE
-        user_id = ?
-        AND cooldown_name = 'chatbot'
-        AND expires_at > NOW()
-    `,
-    [message.author.id],
-  );
-  const expiresAt = userCooldownRows[0]?.expires_at;
-
-  // Check if the user is on cooldown
-  if (expiresAt) {
-    const timeleft = new Date(expiresAt).getTime() - Date.now();
-    if (timeleft > 0 && timeleft <= cooldown * 1000) {
-      const timeLeftFormatted = Duration.fromMillis(timeleft).shiftTo('minutes', 'seconds').toHuman();
-
-      return `Please wait ${timeLeftFormatted} before using the chatbot again.`;
-    }
-  }
-
   await message.channel.sendTyping();
   let commandPrompt = `Below are the commands that you have as a bot. You have a total of ${client.commands.size} commands and ${client.slashCommands.size} slash commands. You must read and understand each one and its properties.\n\n`;
 
@@ -948,6 +864,7 @@ async function chatbotApiRequest(client, message) {
           referencedContent += `\n${embedText}`;
         }
 
+        let images = [];
         if (
           referenced.attachments.first() &&
           ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -955,23 +872,13 @@ async function chatbotApiRequest(client, message) {
           )
         ) {
           const base64 = await toBase64FromUrl(referenced.attachments.first().url);
-          referencedContent = [
-            {
-              type: 'text',
-              text: `${contentPrefix} ${referenced.content}`,
-            },
-            {
-              type: 'image_url',
-              image_url: {
-                url: base64,
-              },
-            },
-          ];
+          images.push(base64);
         }
 
         context.unshift({
           role: referenced.author.bot ? 'assistant' : 'user',
           content: referencedContent,
+          images,
         });
 
         if (referenced.reference) {
@@ -988,18 +895,30 @@ async function chatbotApiRequest(client, message) {
       }
 
       // Add the immediate reply message as well (the one that triggered this)
+      let images = [];
+      if (
+        message.attachments.first() &&
+        ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
+          message.attachments.first()?.contentType,
+        )
+      ) {
+        const base64 = await toBase64FromUrl(message.attachments.first().url);
+        images.push(base64);
+      }
+
+      const contentPrefix = message.author.bot
+        ? ''
+        : `${message.author.username} (${message.member?.displayName || message.author.username}):`;
       context.push({
         role: 'user',
-        content: `${
-          message.author.bot
-            ? ''
-            : `${message.author.username} (${message.member?.displayName || message.author.username}):`
-        } ${message.content}`,
+        content: `${contentPrefix} ${message.content}`,
+        images,
       });
 
       body.messages.push(...context);
     } catch (err) {
       console.error('Failed to fetch reply chain:', err);
+
       const contentPrefix = message.author.bot
         ? ''
         : `${message.author.username} (${message.member?.displayName || message.author.username}):`;
@@ -1009,6 +928,7 @@ async function chatbotApiRequest(client, message) {
         messageContent += `\n${embedText}`;
       }
 
+      let images = [];
       if (
         message.attachments.first() &&
         ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -1016,23 +936,13 @@ async function chatbotApiRequest(client, message) {
         )
       ) {
         const base64 = await toBase64FromUrl(message.attachments.first().url);
-        messageContent = [
-          {
-            type: 'text',
-            text: `${contentPrefix} ${message.content}`,
-          },
-          {
-            type: 'image_url',
-            image_url: {
-              url: base64,
-            },
-          },
-        ];
+        images.push(base64);
       }
 
       body.messages.push({
         role: 'user',
-        content: messageContent,
+        content: `${contentPrefix} ${messageContent}`,
+        images,
       });
     }
   } else {
@@ -1045,6 +955,7 @@ async function chatbotApiRequest(client, message) {
             ? ''
             : `${msg.author.username} (${msg.member?.displayName || msg.author.username}):`;
 
+          let images = [];
           if (
             msg.attachments.first() &&
             ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -1052,19 +963,7 @@ async function chatbotApiRequest(client, message) {
             )
           ) {
             const base64 = await toBase64FromUrl(msg.attachments.first().url);
-            return {
-              role: msg.author.bot ? 'assistant' : 'user',
-              content: [
-                {
-                  type: 'text',
-                  text: `${contentPrefix} ${msg.content}`,
-                },
-                {
-                  type: 'image_url',
-                  image_url: { url: base64 },
-                },
-              ],
-            };
+            images.push(base64);
           }
 
           let messageContent = `${contentPrefix} ${msg.content}`;
@@ -1075,7 +974,8 @@ async function chatbotApiRequest(client, message) {
 
           return {
             role: msg.author.bot ? 'assistant' : 'user',
-            content: messageContent,
+            content: `${contentPrefix} ${messageContent}`,
+            images,
           };
         }),
       );
@@ -1091,6 +991,7 @@ async function chatbotApiRequest(client, message) {
         : `${message.author.username} (${message.member?.displayName || message.author.username}):`;
       let messageContent = `${contentPrefix} ${message.content}`;
 
+      let images = [];
       if (
         message.attachments.first() &&
         ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(
@@ -1098,49 +999,23 @@ async function chatbotApiRequest(client, message) {
         )
       ) {
         const base64 = await toBase64FromUrl(message.attachments.first().url);
-        messageContent = [
-          {
-            type: 'text',
-            text: `${contentPrefix} ${message.content}`,
-          },
-          {
-            type: 'image_url',
-            image_url: {
-              url: base64,
-            },
-          },
-        ];
+        images.push(base64);
       }
 
       body.messages.push({
-        role: 'user',
+        role: message.author.bot ? 'assistant' : 'user',
         content: messageContent,
+        images,
       });
     }
   }
 
-  const response = await fetch(client.config.chatbotApi, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
+  const reply = await client.ollama.chat({
+    model: client.config.ollamaModel,
+    messages: body.messages,
   });
 
-  await client.db.execute(
-    /* sql */ `
-      INSERT INTO
-        cooldowns (server_id, user_id, cooldown_name, expires_at)
-      VALUES
-        (?, ?, ?, NOW() + INTERVAL ? SECOND) ON DUPLICATE KEY
-      UPDATE expires_at =
-      VALUES
-        (expires_at)
-    `,
-    [message.guild.id, message.author.id, 'chatbot', cooldown],
-  );
-
-  return await response.json();
+  return reply;
 
   async function toBase64FromUrl(imageUrl) {
     return new Promise((resolve, reject) => {
@@ -1154,7 +1029,7 @@ async function chatbotApiRequest(client, message) {
 
           res.on('end', () => {
             const buffer = Buffer.concat(data);
-            const base64String = `data:${res.headers['content-type']};base64,${buffer.toString('base64')}`;
+            const base64String = buffer.toString('base64');
             resolve(base64String);
           });
 
