@@ -61,6 +61,62 @@ const config = {
   ollamaApiKey: 'YOUR_CLOUD_API_KEY_HERE',
   ollamaModel: 'gemma4:26b',
 
+// These settings are used for different components of the bot.
+  // They are stored in the database per-server. These are the default values for the bot.
+  // They are also used for BotPanel management.
+  economySettings: {
+    crime_fine_min: { type: "number", default: 10, min: 1, max: 100 },
+    crime_fine_max: { type: "number", default: 40, min: 1, max: 100 },
+    slut_fine_min: { type: "number", default: 10, min: 1, max: 100 },
+    slut_fine_max: { type: "number", default: 20, min: 1, max: 100 },
+    rob_fine_min: { type: "number", default: 10, min: 1, max: 100 },
+    rob_fine_max: { type: "number", default: 30, min: 1, max: 100 },
+    crime_fail_rate: { type: "number", default: 45, min: 0, max: 100 },
+    slut_fail_rate: { type: "number", default: 35, min: 0, max: 100 },
+    start_balance_cash: {
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 1000000000000,
+    },
+    start_balance_bank: {
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 1000000000000,
+    },
+    work_min: { type: "number", default: 20, min: 1, max: 1000000000000 },
+    work_max: { type: "number", default: 250, min: 1, max: 1000000000000 },
+    slut_min: { type: "number", default: 100, min: 1, max: 1000000000000 },
+    slut_max: { type: "number", default: 400, min: 1, max: 1000000000000 },
+    crime_min: { type: "number", default: 250, min: 1, max: 1000000000000 },
+    crime_max: { type: "number", default: 700, min: 1, max: 1000000000000 },
+    chat_min: { type: "number", default: 10, min: 1, max: 1000000000000 },
+    chat_max: { type: "number", default: 100, min: 1, max: 1000000000000 },
+    symbol: { type: "text", default: "$", minLength: 1, maxLength: 50 },
+  },
+
+  ticketSettings: {
+    ticket_limit: { type: "number", default: 3, min: 1, max: 10 },
+    role_id: { type: "text", default: "", minLength: 28, maxLength: 28 },
+  },
+
+  miscSettings: {
+    key: "value",
+  },
+
+  panelSectionAliases: {
+    settings: "default",
+    default: "default",
+    defaultsettings: "default",
+    botsettings: "default",
+    main: "default",
+    economy: "economy",
+    economysettings: "economy",
+    tickets: "tickets",
+    ticketsettings: "tickets",
+  },
+  
   // Default per-server settings. These settings are entered in a database on first load, 
   // And are then completely ignored from this file. To modify default settings, use the `conf` command.
   // DO NOT REMOVE THIS BEFORE YOUR BOT IS LOADED AND FUNCTIONAL.
