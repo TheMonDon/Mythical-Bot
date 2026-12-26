@@ -73,7 +73,7 @@ class Bot extends Client {
             [context.user ? context.user.id : context.author.id],
           );
 
-          return serverRows?.[0]?.premium === true || userRows?.[0]?.premium === true;
+          return serverRows?.[0]?.premium === 1 || userRows?.[0]?.premium === 1;
         },
       },
       {
@@ -85,7 +85,7 @@ class Bot extends Client {
             if (!modRole) return false;
             if (context.member.roles.cache.has(modRole.id)) return true;
             if (context.member.roles.highest.position > modRole.position) return true;
-          } catch (e) {
+          } catch {
             return false;
           }
         },
@@ -100,7 +100,7 @@ class Bot extends Client {
             if (!adminRole) return false;
             if (context.member.roles.cache.has(adminRole.id)) return true;
             if (context.member.roles.highest.position > adminRole.position) return true;
-          } catch (e) {
+          } catch {
             return false;
           }
         },
@@ -111,7 +111,7 @@ class Bot extends Client {
         checkPermissions: (context) => {
           try {
             return context.guild.ownerId === (context.user ? context.user.id : context.author.id);
-          } catch (e) {
+          } catch {
             return false;
           }
         },
@@ -797,7 +797,8 @@ const loadMysql = async () => {
     if (triggers.length === 0) {
       await connection.query(/* sql */ `
         CREATE TRIGGER chatbot_stats_AFTER_INSERT
-        AFTER UPDATE ON chatbot_stats FOR EACH ROW
+        AFTER
+        UPDATE ON chatbot_stats FOR EACH ROW
         BEGIN INSERT IGNORE INTO chatbot_daily_stats (date, total_runs)
         VALUES
           (CURDATE (), 0);

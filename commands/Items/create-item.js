@@ -1,6 +1,5 @@
 const Command = require('../../base/Command.js');
 const { EmbedBuilder } = require('discord.js');
-const { v4: uuidv4 } = require('uuid');
 
 class CreateItem extends Command {
   constructor(client) {
@@ -54,7 +53,7 @@ class CreateItem extends Command {
       `,
       [msg.guild.id],
     );
-    const premiumStatus = serverSettingsRows[0]?.premium === true;
+    const premiumStatus = serverSettingsRows[0]?.premium === 1;
     if (premiumStatus) {
       maxItems = 5000;
     }
@@ -136,6 +135,7 @@ class CreateItem extends Command {
         ])
         .setTimestamp();
 
+      const { v4: uuidv4 } = await import('uuid');
       await this.client.db.execute(
         /* sql */
         `
@@ -829,6 +829,7 @@ class CreateItem extends Command {
       delMessage.delete().catch(() => null);
     });
 
+    const { v4: uuidv4 } = await import('uuid');
     await this.client.db.execute(
       /* sql */
       `

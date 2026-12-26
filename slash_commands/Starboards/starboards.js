@@ -324,7 +324,7 @@ exports.run = async (interaction) => {
             `,
             [interaction.guild.id],
           );
-          const premiumStatus = serverSettingsRows[0]?.premium === true;
+          const premiumStatus = serverSettingsRows[0]?.premium === 1;
           if (premiumStatus) {
             maxStarboards = 10;
           }

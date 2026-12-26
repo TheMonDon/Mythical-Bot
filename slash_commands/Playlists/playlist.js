@@ -1,6 +1,5 @@
 const { EmbedBuilder, SlashCommandBuilder, InteractionContextType } = require('discord.js');
 const { stripIndents } = require('common-tags');
-const { v4: uuidv4 } = require('uuid');
 const { Duration } = require('luxon');
 
 exports.conf = {
@@ -317,7 +316,7 @@ exports.run = async (interaction) => {
         [interaction.user.id],
       );
 
-      const premiumStatus = userSettingsRows[0]?.premium === true;
+      const premiumStatus = userSettingsRows[0]?.premium === 1;
       let maxPlaylists = 2; // Default max playlists for non-premium users
       if (premiumStatus) {
         maxPlaylists = 10; // Increase max playlists for premium users
@@ -330,6 +329,7 @@ exports.run = async (interaction) => {
         );
       }
 
+      const { v4: uuidv4 } = await import('uuid');
       const newPlaylist = {
         id: uuidv4(),
         name: playlistName,

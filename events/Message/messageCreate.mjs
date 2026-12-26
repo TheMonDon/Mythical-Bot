@@ -114,9 +114,6 @@ async function handleChatbot(client, message) {
   let processingMessage;
   try {
     if (!message.guild) return;
-    if (client.config.chatbotServerIds?.length > 0) {
-      if (!client.config.chatbotServerIds.includes(message.guild.id)) return;
-    }
     if (!client.config.ollamaHost) return;
     if (!client.config.ollamaModel) return;
     if (message.channel.id !== client.config.chatbotThreadId && !message.mentions.has(client.user)) return;
@@ -777,7 +774,7 @@ export async function run(client, message) {
       [message.author.id],
     );
 
-    if (serverSettingsRows?.[0]?.premium === true || userSettingsRows[0]?.premium === true) {
+    if (serverSettingsRows?.[0]?.premium === 1 || userSettingsRows[0]?.premium === 1) {
       premiumStatus = true;
     }
 

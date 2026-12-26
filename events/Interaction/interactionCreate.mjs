@@ -13,6 +13,7 @@ import {
   ContainerBuilder,
   SectionBuilder,
   ThumbnailBuilder,
+  AttachmentBuilder,
 } from 'discord.js';
 import { stripIndents } from 'common-tags';
 import * as discordTranscripts from 'discord-html-transcripts-v2';

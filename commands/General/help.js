@@ -30,6 +30,7 @@ class Help extends Command {
       'search',
       'tickets',
     ];
+    const supporterCategories = []; // No supporter categories defined yet
     const modCategories = ['moderator', 'logging'];
     const adminCategories = ['administrator', 'starboards'];
     const botSupportCategories = ['bot support'];
@@ -55,6 +56,7 @@ class Help extends Command {
 
     const levelCategories = {
       0: baseCategories,
+      1: [...baseCategories, ...supporterCategories],
       2: [...baseCategories, ...modCategories],
       3: [...baseCategories, ...modCategories, ...adminCategories],
       4: [...baseCategories, ...modCategories, ...adminCategories],

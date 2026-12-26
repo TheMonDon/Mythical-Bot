@@ -1,5 +1,4 @@
 const Command = require('../../base/Command.js');
-const { v4: uuidv4 } = require('uuid');
 
 class SavePlaylist extends Command {
   constructor(client) {
@@ -55,7 +54,7 @@ class SavePlaylist extends Command {
       [msg.author.id],
     );
 
-    const premiumStatus = userSettingsRows[0]?.premium === true;
+    const premiumStatus = userSettingsRows[0]?.premium === 1;
     let maxPlaylists = 2; // Default max playlists for non-premium users
     if (premiumStatus) {
       maxPlaylists = 10; // Increase max playlists for premium users
@@ -78,6 +77,7 @@ class SavePlaylist extends Command {
       );
     }
 
+    const { v4: uuidv4 } = await import('uuid');
     const newPlaylist = {
       id: uuidv4(),
       name: playlistName,
